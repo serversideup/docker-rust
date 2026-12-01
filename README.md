@@ -14,34 +14,48 @@ Docker images for running [Laravel Rust](https://laravel.com/rust) apps on any s
 > [!NOTE]
 > **We haven't published any images yet.** Laravel Rust is still in beta (0.x), and so is this project. We'll open it up for testing once things settle down. Watch this repo or join our [Discord](https://serversideup.net/discord) if you want to know when.
 
-## A single binary makes life a lot easier
+## A single binary changes a lot
 
-Laravel Rust compiles your entire app into one binary. If you've run PHP in production, you know what a big deal that is. You don't tune PHP-FPM, maintain an NGINX config, or install extensions. It just runs. That one binary is your web server, your queue worker, and your scheduler.
+Laravel Rust compiles your entire app into one binary. If you've run PHP in production, you know what a big deal that is.
 
-## But there's still some sysadmin work to do
+| | Laravel on PHP | Laravel Rust |
+|---|---|---|
+| Web server | PHP-FPM with NGINX or Apache, or FrankenPHP | Built into your binary |
+| Keeping processes alive | With PHP-FPM, a supervisor keeps PHP-FPM and the web server running | Your binary is the only process |
+| Extensions and packages | PHP extensions installed into the image | Rust crates compiled into your binary |
+| What you deploy | Your code and its `vendor/` folder | One binary, plus `public/` and your views |
 
-A binary still needs a good home. Out of the box, Laravel Rust listens on `127.0.0.1`, which you can't reach from outside a container. It needs its views and `public/` folder next to it, plus a `storage/` folder it can write to without running as root. Your migrations need to run before new code takes traffic. Your workers need health checks too.
+## The admin experience comes with it
 
-That's the same kind of work we do in [serversideup/php](https://github.com/serversideup/docker-php), our Docker images for PHP and Laravel. Here's what we're bringing over to Laravel Rust:
+Running one binary is easier, but it still needs a good home. Out of the box, Laravel Rust listens on `127.0.0.1`, which you can't reach from outside a container. It needs a writable `storage/` folder without running as root. Your migrations need to run before new code takes traffic.
 
-- Your app runs as `www-data` instead of root. The app files are owned by root, which means the app can read them but can't change them.
-- It listens on `0.0.0.0:8080` out of the box.
-- Your app runs as PID 1. When you run `docker stop`, it finishes the requests in progress before it exits.
-- Set `AUTORUN_ENABLED=true` to run your migrations before the web server starts. Your queue worker and scheduler skip that step.
-- One image runs your web server, `queue:work`, and `schedule:work`, with a health check for each.
-- You pick Debian or Alpine, on amd64 or arm64.
+That's the work we've already done for [serversideup/php](https://github.com/serversideup/docker-php). We're bringing the same experience over to Laravel Rust:
+
+| Feature | What you get |
+|---|---|
+| Unprivileged by default | Your app runs as `www-data`. Your files are owned by root, so the app can read them but can't change them. |
+| Ready for containers | The app listens on `0.0.0.0:8080` without any extra config. |
+| Native health checks | The image checks your app's `/up` route. Your queue worker and scheduler get their own health checks. |
+| Graceful shutdowns | Your app runs as PID 1. On `docker stop`, it finishes the requests in progress before it exits. |
+| Laravel automations | Set `AUTORUN_ENABLED=true` and migrations run before the web server starts. It waits for your database, and workers skip it. |
+| One image for everything | Run your web server, `queue:work`, and `schedule:work` from the same image. Only the command changes. |
+| Your own startup scripts | Drop a script in `/etc/entrypoint.d/` and it runs before your app starts. |
+| Match your host user | Change the UID and GID at build time, so bind mounts in development just work. |
+| Container info on startup | Every container prints its user, IDs, binary, and listening address when it boots. |
+| Debian or Alpine | Pick either base, on amd64 or arm64. |
 
 ## Where it's at today
 
-In early testing, the official [Laravel Rust starter](https://github.com/laravel/rust) builds and runs on these images with Postgres, a queue worker, and the scheduler. That works on both Debian and Alpine.
+| | Status |
+|---|---|
+| Official [Laravel Rust starter](https://github.com/laravel/rust) on Debian and Alpine | Working in early testing |
+| Web, queue worker, and scheduler containers | Working in early testing |
+| Published images | Not yet |
+| Inertia server-side rendering | Not covered yet |
+| Reverb | Not covered yet |
+| Migrations when several web containers start at once | Not covered yet |
 
-A few things aren't covered yet:
-
-- Inertia server-side rendering
-- Reverb
-- Running migrations safely when several web containers start at the same time
-
-Once those are in a better spot, we'll publish images and open it up for testing. If you have ideas, jump into our [Discord](https://serversideup.net/discord) and let us know.
+If you have ideas, jump into our [Discord](https://serversideup.net/discord) and let us know.
 
 ## Professional support
 Need help running Laravel Rust in Docker?
