@@ -1,20 +1,37 @@
+<p align="center">
+	<a href="https://github.com/serversideup/docker-rust/actions/workflows/action_publish-images-production.yml"><img alt="Build Status" src="https://img.shields.io/github/actions/workflow/status/serversideup/docker-rust/.github%2Fworkflows%2Faction_publish-images-production.yml"></a>
+	<a href="https://github.com/serversideup/docker-rust/blob/main/LICENSE" target="_blank"><img src="https://badgen.net/github/license/serversideup/docker-rust" alt="License"></a>
+	<a href="https://serversideup.net/sponsor/"><img src="https://badgen.net/badge/icon/Support%20Us?label=GitHub%20Sponsors&color=orange" alt="Support us"></a>
+	<a href="https://serversideup.net/discord"><img alt="Discord" src="https://img.shields.io/discord/910287105714954251?color=blueviolet"></a>
+</p>
+
 # serversideup/rust
 
-Docker images for running [Laravel Rust](https://laravel.com/rust) apps on your own infrastructure. You compile your app into a single binary and copy it into the image. The image runs that binary as an unprivileged user. It adds a health check, a clean shutdown when Docker stops the container, and optional database migrations on startup.
+Docker images for running [Laravel Rust](https://laravel.com/rust) apps. This is a work in progress, and we're building it in the open.
 
 > [!WARNING]
-> **This is a sandbox experiment. Do not use it in production.** Laravel Rust is in beta (0.x), and these images are a prototype built against `laravel-rust` 0.1.2 and the official starter. Image names, tags, environment variables, and behavior can change or disappear without notice.
+> **This is a sandbox experiment. Please don't run it in production yet.** Laravel Rust is still in beta (0.x), and so is this project. Image names, tags, and environment variables will probably change as we learn more.
 
-## Image tags
+## Why this exists
 
-Each GitHub release publishes `serversideup/rust` to Docker Hub and GHCR for `linux/amd64` and `linux/arm64`. Prereleases publish the same tags with a `beta-` prefix.
+We maintain [serversideup/php](https://github.com/serversideup/docker-php), our Docker images for PHP and Laravel. When Laravel Rust came out, we wanted to see how much of that work carries over to an app that compiles into a single binary.
 
-| Tag | Base OS |
-|---|---|
-| `runtime-trixie`, `runtime-debian`, `runtime`, `debian`, `latest` | Debian 13 (trixie) slim |
-| `runtime-alpine3.24`, `runtime-alpine`, `alpine` | Alpine 3.24 |
+Some of it carries over really well. The startup hooks, the permission helpers, and the Laravel automations all came along. A lot of it doesn't matter anymore. There's no PHP-FPM, no NGINX, and no process supervisor. Your binary is the web server.
 
-Every tag except `latest` also gets a copy pinned to the release, such as `runtime-debian-v0.1.0`. Images are rebuilt every week to pick up OS security updates. Until the first release is out, build the images yourself as shown below.
+## What it does today
+
+The image runs your compiled app and handles the container details around it:
+
+- It runs as `www-data`, not root. Your app files are owned by root, so the app can read them but can't change them. Only `storage/` is writable.
+- It listens on `0.0.0.0:8080`. Laravel Rust defaults to `127.0.0.1`, which you can't reach from outside the container.
+- Your app runs as PID 1. When you run `docker stop`, it stops taking new connections and gives requests in progress up to 20 seconds to finish.
+- Set `AUTORUN_ENABLED=true` and it runs your migrations before the web server starts. Your queue worker and scheduler skip that step.
+- The same image runs `queue:work` and `schedule:work`, with a health check script for each.
+- It comes in Debian and Alpine, for amd64 and arm64.
+
+There are still gaps, like Inertia server-side rendering and Reverb. We keep a list in [Known gaps](#known-gaps).
+
+If you give it a try, we'd love to hear how it goes. Jump into our [Discord](https://serversideup.net/discord) and let us know.
 
 ## Try it with the official starter
 
@@ -59,6 +76,17 @@ A few things to know:
 - Don't copy `storage/` into the image. The image already creates one that the app user can write to.
 - The Alpine image needs a musl binary. The Dockerfile builds one in `rust:1.99-alpine` when you pass `BASE_OS=alpine`.
 - Inertia server-side rendering isn't supported yet. It needs Node in the runtime image.
+
+## Image tags
+
+Each GitHub release publishes `serversideup/rust` to Docker Hub and GHCR for `linux/amd64` and `linux/arm64`. Prereleases publish the same tags with a `beta-` prefix.
+
+| Tag | Base OS |
+|---|---|
+| `runtime-trixie`, `runtime-debian`, `runtime`, `debian`, `latest` | Debian 13 (trixie) slim |
+| `runtime-alpine3.24`, `runtime-alpine`, `alpine` | Alpine 3.24 |
+
+Every tag except `latest` also gets a copy pinned to the release, such as `runtime-debian-v0.1.0`. Images are rebuilt every week to pick up OS security updates. Until the first release is out, build the images yourself as shown below.
 
 ## Run workers and the scheduler
 
@@ -149,6 +177,100 @@ To check workflow and script changes the way CI does, run `scripts/lint.sh`. It 
 - Two web containers that start at once both run `migrate`. Laravel Rust 0.1.2 has no `--isolated` flag to stop that, so run one web container with `AUTORUN_ENABLED` or migrate as a separate deploy step.
 - Reverb isn't covered. Laravel Rust documents `reverb:start` as a local development server.
 
+## Professional support
+Need help running Laravel Rust in Docker?
+
+- **[Managed Hosting](https://serversideup.net/hire-us/)** - CI/CD design, managed hosting, guaranteed uptime
+- **[One-time Session](https://schedule.serversideup.net/team/serversideup/quick-chat-with-jay)** - Video + screen-sharing with core contributors
+- **[Complete Development Team](https://serversideup.net/hire-us/)** - Get help from hardware to pixel and everything in between.
+
+## Resources
+- **[Laravel Rust docs](https://laravel.com/rust/docs)** for the framework itself.
+- **[serversideup/php](https://github.com/serversideup/docker-php)** for our PHP and Laravel images.
+- **[Discord](https://serversideup.net/discord)** for friendly support from the community and the team.
+- **[GitHub](https://github.com/serversideup/docker-rust)** for source code, bug reports, and project management.
+
+## Contributing
+Bug reports and pull requests are welcome. Read [AGENTS.md](AGENTS.md) for the rules this repo follows, and run `scripts/lint.sh` before you open a pull request.
+
+- **Bug Report**: If something breaks while you're trying these images, please [create an issue](https://github.com/serversideup/docker-rust/issues/new).
+- **Community Support**: Help others on [Discord](https://serversideup.net/discord).
+
 ## License
 
-GPL-3.0-or-later, the same as [serversideup/php](https://github.com/serversideup/docker-php). Maintained by [Server Side Up](https://serversideup.net).
+GPL-3.0-or-later, the same as [serversideup/php](https://github.com/serversideup/docker-php).
+
+<!-- serversideup-sponsors -->
+## Our Sponsors
+All of our software is free and open to the world. None of this can be brought to you without the financial backing of our sponsors.
+
+<p align="center"><a href="https://github.com/sponsors/serversideup"><img src="https://521public.s3.amazonaws.com/serversideup/sponsors/sponsor-box.png" alt="Become a sponsor"></a></p>
+
+### Platinum Sponsors
+<a href="https://sevalla.com"><img src="https://serversideup.net/sponsors/sevalla.png" alt="Sevalla" width="500px"></a>
+
+### Silver Sponsors
+<a href="https://giga-infosystems.com"><img src="https://serversideup.net/sponsors/giga-infosystems.png" alt="GiGa infosystems" width="200px"></a>
+
+### Bronze Sponsors
+<a href="https://carepilot.com">CarePilot</a>
+
+### Infrastructure Sponsors
+These companies give us free access to the tools and infrastructure we use to build, test, and ship our open source projects. Their support helps our entire community.
+
+<a href="https://depot.dev"><img src="https://serversideup.net/sponsors/depot.png" alt="Depot" width="250px"></a>&nbsp;&nbsp;<a href="https://hub.docker.com/u/serversideup"><img src="https://serversideup.net/sponsors/docker.png" alt="Docker" width="250px"></a>
+
+### Individual Supporters
+<a href="https://github.com/patrickkivits"><img src="https://github.com/patrickkivits.png?size=80" alt="patrickkivits" width="40px"></a>
+<!-- serversideup-sponsors -->
+
+<!-- serversideup-about -->
+## About Us
+We're [Dan](https://x.com/danpastori) and [Jay](https://x.com/jaydrogers) - a two-person team with a passion for open source products. We created [Server Side Up](https://serversideup.net) to help share what we learn.
+
+<div align="center">
+
+| <div align="center">Dan Pastori</div> | <div align="center">Jay Rogers</div> |
+| --- | --- |
+| <div align="center"><a href="https://x.com/danpastori"><img src="https://serversideup.net/wp-content/uploads/2023/08/dan.jpg" title="Dan Pastori" width="150px"></a><br /><a href="https://x.com/danpastori"><img src="https://serversideup.net/logos/x.svg" title="X" width="24px"></a><a href="https://github.com/danpastori"><img src="https://serversideup.net/logos/github.svg" title="GitHub" width="24px"></a></div> | <div align="center"><a href="https://x.com/jaydrogers"><img src="https://serversideup.net/wp-content/uploads/2023/08/jay.jpg" title="Jay Rogers" width="150px"></a><br /><a href="https://x.com/jaydrogers"><img src="https://serversideup.net/logos/x.svg" title="X" width="24px"></a><a href="https://github.com/jaydrogers"><img src="https://serversideup.net/logos/github.svg" title="GitHub" width="24px"></a></div> |
+
+</div>
+
+### Hire Us
+Get two senior Laravel experts who deliver quality code with predictable monthly pricing. [Dan](https://x.com/danpastori) and [Jay](https://x.com/jaydrogers) have 30+ years of combined experience building scalable Laravel applications.
+
+- **🎯 Complete Laravel expertise** - Full-stack development, CI/CD, database optimization, mobile apps
+- **💰 Predictable pricing** - Fixed monthly subscription, no hourly billing surprises, 40%+ savings
+- **⚡ Maximum productivity** - 90%+ development time, no meetings, results in days not weeks
+- **🛡️ Risk-free** - 7-day money-back guarantee, cancel anytime
+
+**[💬 Discuss Your Project →](https://serversideup.net/hire-us)**
+
+### Find us at:
+
+* **📖 [Blog](https://serversideup.net)** - Get the latest guides and free courses on all things web/mobile development.
+* **🙋 [Community](https://community.serversideup.net)** - Get friendly help from our community members.
+* **🤵‍♂️ [Get Professional Help](https://serversideup.net/professional-support)** - Get video + screen-sharing support from the core contributors.
+* **💻 [GitHub](https://github.com/serversideup)** - Check out our other open source projects.
+* **📫 [Newsletter](https://serversideup.net/subscribe)** - Skip the algorithms and get quality content right to your inbox.
+* **🐥 [X (Twitter)](https://x.com/serversideup)** - You can also follow [Dan](https://x.com/danpastori) and [Jay](https://x.com/jaydrogers).
+* **❤️ [Sponsor Us](https://github.com/sponsors/serversideup)** - Please consider sponsoring us so we can create more helpful resources.
+
+## Our Products
+If you appreciate this project, be sure to check out our other projects.
+
+### 🛠️ Premium
+- **[Self-Host Pro](https://selfhostpro.com)**: Sell self-hosted software in minutes.
+- **[Spin Pro](https://getspin.pro)**: Production-ready Docker templates for shipping quickly.
+
+### 🌍 Open Source
+- **[Spin](https://serversideup.net/open-source/spin/)**: Docker Simplified. Deploy Anywhere. Zero Downtime. Any OS. <!-- repo:serversideup/spin -->
+- **[Financial Freedom](https://serversideup.net/open-source/financial-freedom/)**: Open source alternative to Mint, YNAB, and more. <!-- repo:serversideup/financial-freedom -->
+- **[AmplitudeJS](https://serversideup.net/open-source/amplitudejs/)**: Customize the design of any element of the HTML5 Audio Player. <!-- repo:521dimensions/amplitudejs -->
+- **[webext-bridge](https://serversideup.net/open-source/webext-bridge/)**: Messaging in Web Extensions made easy. Batteries included. <!-- repo:serversideup/webext-bridge -->
+- **[serversideup/ansible](https://github.com/serversideup/docker-ansible)**: Run Ansible anywhere with a lightweight and powerful Docker image. <!-- repo:serversideup/docker-ansible -->
+
+### 📚 Books
+- **[Building Browser Extensions](https://serversideup.net/products/building-multi-platform-browser-extensions/)**: Build browser extensions for Firefox, Chrome, and more.
+- **[Ultimate Guide To Building APIs & SPAs](https://serversideup.net/products/ultimate-guide-to-building-apis-and-spas-with-laravel-and-nuxt3/)**: Build web and mobile apps from the same codebase.
+<!-- serversideup-about -->
