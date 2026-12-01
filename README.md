@@ -10,31 +10,29 @@
 
 # serversideup/rust
 
-Docker images for running [Laravel Rust](https://laravel.com/rust) apps. This is a work in progress, and we're building it in the open.
+Docker images for running [Laravel Rust](https://laravel.com/rust) apps on any server or platform you choose. This project is a work in progress that we're building in the open.
 
 > [!WARNING]
 > **This is a sandbox experiment. Please don't run it in production yet.** Laravel Rust is still in beta (0.x), and so is this project. Image names, tags, and environment variables will probably change as we learn more.
 
-## Why this exists
+## A single binary makes life a lot easier
 
-We maintain [serversideup/php](https://github.com/serversideup/docker-php), our Docker images for PHP and Laravel. When Laravel Rust came out, we wanted to see how much of that work carries over to an app that compiles into a single binary.
+Laravel Rust compiles your entire app into one binary. If you've run PHP in production, you know what a big deal that is. You don't tune PHP-FPM, maintain an NGINX config, or install extensions. It just runs. That one binary is your web server, your queue worker, and your scheduler.
 
-Some of it carries over really well. The startup hooks, the permission helpers, and the Laravel automations all came along. A lot of it doesn't matter anymore. There's no PHP-FPM, no NGINX, and no process supervisor. Your binary is the web server.
+## But there's still some sysadmin work to do
 
-## What it does today
+A binary still needs a good home. Out of the box, Laravel Rust listens on `127.0.0.1`, which you can't reach from outside a container. It needs its views and `public/` folder next to it, plus a `storage/` folder it can write to without running as root. Your migrations need to run before new code takes traffic. Your workers need health checks too.
 
-The image runs your compiled app and handles the container details around it:
+That's the same kind of work we do in [serversideup/php](https://github.com/serversideup/docker-php), our Docker images for PHP and Laravel. This image brings it to Laravel Rust:
 
-- It runs as `www-data`, not root. Your app files are owned by root, so the app can read them but can't change them. Only `storage/` is writable.
-- It listens on `0.0.0.0:8080`. Laravel Rust defaults to `127.0.0.1`, which you can't reach from outside the container.
-- Your app runs as PID 1. When you run `docker stop`, it stops taking new connections and gives requests in progress up to 20 seconds to finish.
-- Set `AUTORUN_ENABLED=true` and it runs your migrations before the web server starts. Your queue worker and scheduler skip that step.
-- The same image runs `queue:work` and `schedule:work`, with a health check script for each.
-- It comes in Debian and Alpine, for amd64 and arm64.
+- Your app runs as `www-data` instead of root. The app files are owned by root, which means the app can read them but can't change them.
+- It listens on `0.0.0.0:8080` out of the box.
+- Your app runs as PID 1. When you run `docker stop`, it finishes the requests in progress (up to 20 seconds) before it exits.
+- Set `AUTORUN_ENABLED=true` to run your migrations before the web server starts. Your queue worker and scheduler skip that step.
+- One image runs your web server, `queue:work`, and `schedule:work`, with a health check for each.
+- You can pick Debian or Alpine, on amd64 or arm64.
 
-There are still gaps, like Inertia server-side rendering and Reverb. We keep a list in [Known gaps](#known-gaps).
-
-If you give it a try, we'd love to hear how it goes. Jump into our [Discord](https://serversideup.net/discord) and let us know.
+It's still early. Inertia server-side rendering and Reverb aren't covered yet. The full list is in [Known gaps](#known-gaps). If you give it a try, we'd love to hear how it goes. Jump into our [Discord](https://serversideup.net/discord) and let us know.
 
 ## Try it with the official starter
 
