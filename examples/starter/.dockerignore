@@ -1,0 +1,8 @@
+.env
+.git
+/target
+/node_modules
+/public/build
+/public/hot
+/bootstrap/ssr
+/storage

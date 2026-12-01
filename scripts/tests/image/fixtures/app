@@ -1,0 +1,27 @@
+#!/bin/sh
+# Stands in for a Laravel Rust binary so the entrypoint and automations can be tested
+# without compiling one. Records each command in /tmp/app.log and prints its PID for
+# "pid". Fails the command named in FAKE_APP_FAILS, and fails every command for its
+# first FAKE_APP_FAIL_TIMES calls, the way migrate fails while the database starts.
+# "serve" prints every recorded command, so a test can see what ran before it.
+command="$*"
+
+if [ "$command" = "pid" ]; then
+    echo "fake-app-pid: $$"
+    exit 0
+fi
+
+echo "$command" >> /tmp/app.log
+
+calls=$(wc -l < /tmp/app.log)
+if [ "$calls" -le "${FAKE_APP_FAIL_TIMES:-0}" ] || [ "$command" = "${FAKE_APP_FAILS:-}" ]; then
+    echo "fake-app: $command failed" >&2
+    exit 1
+fi
+
+echo "fake-app: $command"
+
+if [ "$command" = "serve" ]; then
+    echo "--- app calls ---"
+    cat /tmp/app.log
+fi

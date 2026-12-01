@@ -1,0 +1,167 @@
+name: Build Images
+
+# Phase 1 of 3: build every image in the matrix for amd64 and arm64. Nothing is pushed
+# to a public registry here. When publishing is requested, each image is saved to the
+# Depot Registry so the image tests can run against it and, if they pass,
+# service_publish-images.yml promotes the exact same image to Docker Hub and GHCR. When
+# it is not (pull requests from forks), the amd64 image is loaded onto the runner and
+# tested right here instead, so a green build still means a tested image.
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        required: true
+        type: string
+        description: 'Build matrix JSON, as produced by service_setup-matrix.yml.'
+      tag-prefix:
+        required: true
+        type: string
+        description: 'The prefix to use for the Docker image tags.'
+      registry-repositories:
+        type: string
+        required: true
+        description: 'The Docker registry repositories the images will be published to. Separate multiple repositories with a comma (example: docker.io/serversideup/rust,ghcr.io/serversideup/rust)'
+      release-type:
+        type: string
+        default: 'testing'
+        description: 'The type of release to create. Options: testing, latest'
+      publish:
+        type: boolean
+        default: true
+        description: 'Save the images to the Depot Registry so they can be tested and published. False for pull requests from forks.'
+      ref:
+        type: string
+        default: ${{ github.ref }}
+        description: 'The git ref to checkout (branch, tag, or commit SHA)'
+
+jobs:
+  images:
+    name: ${{ matrix.variation }}-${{ matrix.os }}
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(inputs.matrix) }}
+    env:
+      IMAGE_NAME: ${{ matrix.variation }}-${{ matrix.os }}
+
+    steps:
+      - name: Check out code.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Depot CLI
+        uses: depot/setup-action@91bc8495a33ebfc504ffc89e5674379ccf23c29c # v1.7.2
+
+      - name: "📦 Assemble the Docker Tags"
+        run: bash ./scripts/assemble-docker-tags.sh
+        env:
+          VARIATION: ${{ matrix.variation }}
+          OS: ${{ matrix.os }}
+          FAMILY: ${{ matrix.family }}
+          DEFAULT_VARIATION: ${{ matrix.default_variation }}
+          DEFAULT_OS: ${{ matrix.default_os }}
+          DOCKER_TAG_PREFIX: ${{ inputs.tag-prefix }}
+          DOCKER_REGISTRY_REPOSITORIES: ${{ inputs.registry-repositories }}
+          RELEASE_TYPE: ${{ inputs.release-type }}
+          GITHUB_RELEASE_TAG: ${{ github.ref_name }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+
+      - name: Set REPOSITORY_BUILD_VERSION
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" || "$INPUT_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            if [[ "$REF_TYPE" == "tag" ]]; then
+              VERSION="$REF_NAME"
+            else
+              VERSION="$INPUT_REF"
+            fi
+            echo "REPOSITORY_BUILD_VERSION=${VERSION}-${RUN_ID}" >> "$GITHUB_ENV"
+          else
+            # Read the SHA from the checkout so builds dispatched for a PR number report
+            # the PR's commit, not the dispatched branch.
+            SHORT_SHA=$(git rev-parse --short=7 HEAD)
+            echo "REPOSITORY_BUILD_VERSION=git-${SHORT_SHA}-${RUN_ID}" >> "$GITHUB_ENV"
+          fi
+
+      # Authentication: the Depot project ID comes from depot.json. Same-repo runs authenticate
+      # through the Depot OIDC trust relationship (id-token: write). Pull requests from forks
+      # have no OIDC token, so Depot falls back to its open-source pull request flow, which
+      # builds on ephemeral builders without the project cache (https://depot.dev/blog/github-actions-oss-fork-builds).
+      # Those runs have no registry secrets either, so nothing is saved; the image is loaded
+      # onto the runner for the test step below instead.
+      - name: Build images
+        id: build
+        uses: depot/build-push-action@0f27be7c41d76663a98518dfe68f1c46582242c4 # v1.19.0
+        with:
+          file: src/variations/${{ matrix.variation }}/Dockerfile
+          build-args: |
+            BASE_IMAGE=${{ matrix.base_image }}
+            REPOSITORY_BUILD_VERSION=${{ env.REPOSITORY_BUILD_VERSION }}
+          platforms: |
+            linux/amd64
+            linux/arm64/v8
+          pull: true
+          push: false
+          save: ${{ inputs.publish }}
+          save-tags: ${{ github.run_id }}-${{ env.IMAGE_NAME }}
+          load: ${{ !inputs.publish }}
+          # Saved images carry an SBOM and full build provenance in their index, so the
+          # signature service_publish-images.yml puts on the index covers both. An image
+          # loaded onto the runner cannot hold attestations.
+          sbom: ${{ inputs.publish }}
+          provenance: ${{ inputs.publish && 'mode=max' || 'false' }}
+          tags: ${{ env.DOCKER_TAGS }}
+          outputs: type=image,name=target,annotation-index.org.opencontainers.image.description=Sandbox experiment, not for production use. Docker images that run Laravel Rust apps as an unprivileged user with health checks and graceful shutdowns.
+
+      # Images that are not saved cannot go through the test phase, so they are tested here
+      # on the runner's own architecture (amd64). arm64 is covered when a maintainer
+      # dispatches the workflow for the pull request.
+      - name: Test the image (amd64)
+        if: ${{ !inputs.publish }}
+        env:
+          FAMILY: ${{ matrix.family }}
+        run: bash scripts/test-saved-image.sh "${DOCKER_TAGS%%,*}" "$FAMILY"
+
+      # The test, publish, and report workflows all read these files.
+      - name: Record image details
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          BUILD_ID: ${{ steps.build.outputs.build-id }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VARIATION: ${{ matrix.variation }}
+          BASE_OS: ${{ matrix.os }}
+          FAMILY: ${{ matrix.family }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          mkdir -p image-details
+          SAVED=null
+          if [ "$PUBLISH" = "true" ]; then
+            SAVED="\"registry.depot.dev/$(jq -r .id depot.json):${RUN_ID}-${IMAGE_NAME}\""
+          fi
+          jq -n \
+            --arg variation "$VARIATION" \
+            --arg os "$BASE_OS" \
+            --arg family "$FAMILY" \
+            --arg tags "$DOCKER_TAGS" \
+            --arg build_id "$BUILD_ID" \
+            --arg digest "$DIGEST" \
+            --argjson saved "$SAVED" \
+            '{variation: $variation, os: $os, family: $family, tags: ($tags | split(",")), saved: $saved, build_id: $build_id, digest: $digest, published: false, sizes: {}}' \
+            | tee "image-details/${IMAGE_NAME}.json"
+
+      - name: Upload image details
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-details-${{ env.IMAGE_NAME }}
+          path: image-details/
+          retention-days: 7

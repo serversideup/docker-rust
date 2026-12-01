@@ -1,0 +1,15 @@
+# The single source of truth for what CI builds. scripts/generate-matrix.sh turns it
+# into the build matrix, and every image is built for linux/amd64 and linux/arm64.
+#
+# The first variation and the first operating system are the defaults. They get the
+# shorter tags, such as serversideup/rust:runtime and serversideup/rust:latest.
+variations:
+  - runtime
+
+operating_systems:
+  - name: trixie
+    family: debian
+    base_image: debian:trixie-slim
+  - name: alpine3.24
+    family: alpine
+    base_image: alpine:3.24

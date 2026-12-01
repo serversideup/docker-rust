@@ -1,0 +1,43 @@
+name: Setup Build Matrix
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ${{ github.ref }}
+        description: 'The git ref to checkout (branch, tag, or commit SHA)'
+    outputs:
+      matrix:
+        description: 'Build matrix JSON, e.g. {"include": [{"variation": "runtime", "os": "trixie", ...}]}'
+        value: ${{ jobs.matrix.outputs.matrix }}
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - name: Assemble the build matrix
+        id: matrix
+        run: |
+          MATRIX=$(bash ./scripts/generate-matrix.sh)
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
+          echo "$MATRIX" | jq '.'
+
+          {
+            echo "## Build matrix: $(echo "$MATRIX" | jq '.include | length') images"
+            echo ""
+            echo "| Variation | Base OS | Base image |"
+            echo "|---|---|---|"
+            echo "$MATRIX" | jq -r '.include[] | "| \(.variation) | \(.os) | \(.base_image) |"'
+          } >> "$GITHUB_STEP_SUMMARY"

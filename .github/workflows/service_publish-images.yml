@@ -1,0 +1,171 @@
+name: Publish Images
+
+# Phase 3 of 3: promote the exact images that passed the image tests from the Depot
+# Registry to Docker Hub and GHCR. No rebuild happens here and no image bytes pass
+# through the runner: `depot push` copies each saved build to every tag server-side,
+# the published digest is checked against the one the build recorded, and each
+# registry's copy is signed with cosign. Signing is keyless: the signature is tied to
+# this workflow through its OIDC token, so there is no signing key to store or leak.
+on:
+  workflow_call:
+    inputs:
+      authenticate_with_ghcr:
+        default: true
+        type: boolean
+        description: 'Whether to log in to GitHub Container Registry.'
+      sign:
+        default: true
+        type: boolean
+        description: 'Whether to sign the published images with cosign.'
+      ref:
+        type: string
+        default: ${{ github.ref }}
+        description: 'The git ref to checkout (branch, tag, or commit SHA)'
+    secrets:
+      DOCKER_HUB_USERNAME:
+        required: true
+      DOCKER_HUB_ACCESS_TOKEN:
+        required: true
+
+jobs:
+  images:
+    name: publish
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - name: Download image details from every build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-details-*
+          path: image-details
+          merge-multiple: true
+
+      - name: Set up Depot CLI
+        uses: depot/setup-action@91bc8495a33ebfc504ffc89e5674379ccf23c29c # v1.7.2
+        with:
+          oidc: true
+
+      - name: Login to DockerHub
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        if: ${{ inputs.authenticate_with_ghcr }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        if: ${{ inputs.sign }}
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      # `depot push` handles one tag at a time and does not retry a 429 from GHCR, so a
+      # failed push is retried with a growing pause. Every image is attempted even after
+      # one fails, so a run shows every image that could not be published at once.
+      - name: Promote the tested images to every tag
+        env:
+          SIGN: ${{ inputs.sign }}
+          PUSH_ATTEMPTS: 5
+        run: |
+          PROJECT=$(jq -r .id depot.json)
+          mkdir -p published
+
+          retry() {
+            local description="$1" attempt=1
+            shift
+            until "$@"; do
+              if [ "$attempt" -ge "$PUSH_ATTEMPTS" ]; then
+                echo "::error title=Publish failed::${description} failed after ${PUSH_ATTEMPTS} attempts"
+                return 1
+              fi
+              local pause=$(( 15 * attempt + RANDOM % 15 ))
+              echo "${description}: attempt ${attempt} of ${PUSH_ATTEMPTS} failed, retrying in ${pause}s"
+              sleep "$pause"
+              attempt=$(( attempt + 1 ))
+            done
+          }
+
+          publish_image() {
+            local details="$1" image_name build_id digest tags
+            image_name="$(jq -r '"\(.variation)-\(.os)"' "$details")"
+            build_id="$(jq -r .build_id "$details")"
+            digest="$(jq -r .digest "$details")"
+            tags="$(jq -r '.tags | join(",")' "$details")"
+
+            local tag tag_args=()
+            for tag in ${tags//,/ }; do
+              tag_args+=(--tag "$tag")
+            done
+            echo "Pushing build $build_id to $(( ${#tag_args[@]} / 2 )) tags"
+            retry "Pushing ${image_name}" depot push --project "$PROJECT" --progress plain "${tag_args[@]}" "$build_id" || return 1
+
+            # What was published must be what was tested: the tested digest has to appear
+            # in the published index (as the index itself or one of its manifests).
+            local canonical_tag="${tags%%,*}" index published_digests
+            index=$(docker buildx imagetools inspect --raw "$canonical_tag")
+            published_digests="sha256:$(printf '%s' "$index" | sha256sum | cut -d' ' -f1) $(echo "$index" | jq -r '.manifests[]?.digest' | tr '\n' ' ')"
+            if [ -z "$digest" ]; then
+              echo "::warning title=Digest not recorded::${image_name} was published without a digest check because the build did not record one."
+            elif [[ " $published_digests " != *" $digest "* ]]; then
+              echo "::error title=Digest mismatch::${image_name} published as $published_digests but the tested image was $digest"
+              return 1
+            else
+              echo "Published digest matches the tested image ($digest)"
+            fi
+
+            # Every tag in a registry points at the same index, so one signature per registry covers them all.
+            if [ "$SIGN" = "true" ]; then
+              local index_digest repository
+              index_digest=$(docker buildx imagetools inspect "$canonical_tag" --format '{{json .Manifest.Digest}}' | jq -r .)
+              for repository in $(tr ',' '\n' <<< "$tags" | sed 's/:[^:]*$//' | sort -u); do
+                retry "Signing ${repository}@${index_digest}" cosign sign --yes "${repository}@${index_digest}" || return 1
+              done
+            fi
+
+            local manifest sizes
+            manifest=$(docker manifest inspect -v "$canonical_tag") || manifest='[]'
+            sizes=$(echo "$manifest" | jq '
+              [ .[] | select(.Descriptor.platform.os == "linux")
+                | { key: (.Descriptor.platform.os + "/" + .Descriptor.platform.architecture),
+                    value: ([ (.SchemaV2Manifest // .OCIManifest).layers[].size ] | add) } ]
+              | from_entries')
+
+            jq --argjson sizes "$sizes" '.published = true | .sizes = $sizes' "$details" \
+              | tee "published/${image_name}.published.json"
+          }
+
+          FAILED=()
+          while IFS= read -r DETAILS; do
+            IMAGE_NAME="$(jq -r '"\(.variation)-\(.os)"' "$DETAILS")"
+            echo "::group::${IMAGE_NAME}"
+            publish_image "$DETAILS" || FAILED+=("$IMAGE_NAME")
+            echo "::endgroup::"
+          done < <(find image-details -name '*.json' -print0 | xargs -0 -r jq -r 'select(.saved != null) | input_filename')
+
+          if [ "${#FAILED[@]}" -gt 0 ]; then
+            echo "::error title=Publish failed::${FAILED[*]} were not published"
+            exit 1
+          fi
+
+      - name: Record the published images
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-details-published
+          path: published/
+          retention-days: 7
+          if-no-files-found: ignore

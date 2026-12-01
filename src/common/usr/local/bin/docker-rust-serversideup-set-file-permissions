@@ -1,0 +1,71 @@
+#!/bin/sh
+set -eu
+
+###################################################
+# Usage: docker-rust-serversideup-set-file-permissions --owner USER:GROUP [--dir PATH]...
+###################################################
+# Gives a user ownership of the paths the application writes to at runtime.
+# Run it at build time, after "docker-rust-serversideup-set-id", so the new
+# UID and GID own those paths. Everything else stays owned by root, so the
+# application can't modify its own binary or files.
+script_name="docker-rust-serversideup-set-file-permissions"
+
+usage() {
+    echo "Usage: $0 --owner USER:GROUP [--dir PATH]..."
+    echo ""
+    echo "Options:"
+    echo "  --owner USER:GROUP    Set the owner (required)"
+    echo "  --dir PATH            Additional directory to change ownership (can be used multiple times)"
+    exit 1
+}
+
+change_ownership() {
+    for path in "$@"; do
+        if [ -e "$path" ]; then
+            chown -R "$OWNER" "$path"
+            echo "$script_name: Ownership of $path changed to $OWNER."
+        else
+            echo "$script_name: Directory not found: $path"
+            exit 1
+        fi
+    done
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "${script_name}: This script must be run as root within the container. Be sure to set \"USER root\" in your Dockerfile before running this script."
+    exit 1
+fi
+
+OWNER=""
+DIRS="${APP_BASE_DIR:-/var/www/html}/storage"
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --owner)
+            OWNER="$2"
+            shift 2
+            ;;
+        --owner=*)
+            OWNER="${1#--owner=}"
+            shift 1
+            ;;
+        --dir)
+            DIRS="$DIRS $2"
+            shift 2
+            ;;
+        --dir=*)
+            DIRS="$DIRS ${1#--dir=}"
+            shift 1
+            ;;
+        *)
+            usage
+            ;;
+    esac
+done
+
+if [ -z "$OWNER" ]; then
+    usage
+fi
+
+# shellcheck disable=SC2086
+change_ownership $DIRS

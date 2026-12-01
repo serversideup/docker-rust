@@ -1,0 +1,53 @@
+#!/bin/sh
+set -e
+
+: "${APP_BINARY:=/usr/local/bin/app}"
+
+if [ "$LOG_OUTPUT_LEVEL" = "debug" ]; then
+    echo "🔥🔥🔥 DEBUG MODE has been set. Get ready for a ton of debug log output..."
+    set -x
+fi
+
+###############################################
+# Usage: docker-rust-serversideup-entrypoint [command]
+###############################################
+# Runs the scripts in "/etc/entrypoint.d", then replaces itself with the
+# command, so the application becomes PID 1 and receives signals directly.
+#
+# A command that isn't an executable, such as "serve" or "queue:work", is
+# treated as a subcommand of the application binary.
+
+if [ "$#" -gt 0 ] && ! command -v "$1" > /dev/null 2>&1; then
+    set -- "$APP_BINARY" "$@"
+fi
+
+APP_COMMAND=""
+if [ "$1" = "$APP_BINARY" ]; then
+    APP_COMMAND="${2:-}"
+fi
+
+export APP_BINARY
+export APP_COMMAND
+export DOCKER_CMD="$*"
+
+find /etc/entrypoint.d/ -type f -name '*.sh' | sort -V | while IFS= read -r f; do
+    if [ "$LOG_OUTPUT_LEVEL" = "debug" ]; then
+        echo "🔄 Executing initialization script: $f"
+    fi
+
+    # Source the script in a subshell to contain exits while preserving environment
+    # shellcheck source=/dev/null
+    (. "$f")
+    exit_code=$?
+
+    if [ "$LOG_OUTPUT_LEVEL" = "debug" ]; then
+        echo "📝 Script $f completed with exit code: $exit_code"
+    fi
+
+    if [ $exit_code -ne 0 ]; then
+        echo "❌ Error: Initialization script $f failed with exit code $exit_code" >&2
+        exit $exit_code
+    fi
+done
+
+exec "$@"
