@@ -1,4 +1,7 @@
 <p align="center">
+	<a href="https://github.com/serversideup/docker-rust"><img src="https://raw.githubusercontent.com/serversideup/docker-rust/main/.github/img/header.png" width="1280" alt="serversideup/rust: Docker images for running Laravel Rust"></a>
+</p>
+<p align="center">
 	<a href="https://github.com/serversideup/docker-rust/actions/workflows/action_publish-images-production.yml"><img alt="Build Status" src="https://img.shields.io/github/actions/workflow/status/serversideup/docker-rust/.github%2Fworkflows%2Faction_publish-images-production.yml"></a>
 	<a href="https://github.com/serversideup/docker-rust/blob/main/LICENSE" target="_blank"><img src="https://badgen.net/github/license/serversideup/docker-rust" alt="License"></a>
 	<a href="https://serversideup.net/sponsor/"><img src="https://badgen.net/badge/icon/Support%20Us?label=GitHub%20Sponsors&color=orange" alt="Support us"></a>
